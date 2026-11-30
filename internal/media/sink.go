@@ -87,6 +87,15 @@ func (s *Sink) AddStream(src *astiav.Stream) (*astiav.Stream, error) {
 	// The source tag is meaningless in another container and libavformat rejects it.
 	out.CodecParameters().SetCodecTag(0)
 	out.SetTimeBase(src.TimeBase())
+	// Keep the language, title and disposition, as the ffmpeg CLI does by default.
+	if md := src.Metadata(); md != nil {
+		d := astiav.NewDictionary()
+		if err := md.Copy(d, 0); err != nil {
+			return nil, fmt.Errorf("copying stream metadata: %w", err)
+		}
+		out.SetMetadata(d)
+	}
+	out.SetDispositionFlags(src.DispositionFlags())
 	return out, nil
 }
 
