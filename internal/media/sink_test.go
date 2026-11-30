@@ -170,6 +170,69 @@ func TestDeferCodecConfigNeedsFLV(t *testing.T) {
 	}
 }
 
+func TestAddStreamKeepsMetadataAndDisposition(t *testing.T) {
+	dir := t.TempDir()
+	src, err := OpenSink(filepath.Join(dir, "in.mkv"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	dst, err := OpenSink(filepath.Join(dir, "out.mkv"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dst.Close()
+
+	tagged := src.fc.NewStream(nil)
+	tagged.CodecParameters().SetMediaType(astiav.MediaTypeAudio)
+	md := astiav.NewDictionary()
+	for k, v := range map[string]string{"language": "fra", "title": "Commentary"} {
+		if err := md.Set(k, v, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tagged.SetMetadata(md)
+	disposition := astiav.NewDispositionFlags(astiav.DispositionFlagDefault, astiav.DispositionFlagHearingImpaired)
+	tagged.SetDispositionFlags(disposition)
+	bare := src.fc.NewStream(nil)
+	bare.CodecParameters().SetMediaType(astiav.MediaTypeVideo)
+
+	out, err := dst.AddStream(tagged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Metadata() == nil {
+		t.Fatal("output stream has no metadata")
+	}
+	for k, want := range map[string]string{"language": "fra", "title": "Commentary"} {
+		if e := out.Metadata().Get(k, nil, 0); e == nil || e.Value() != want {
+			t.Fatalf("%s: got %v, want %q", k, e, want)
+		}
+	}
+	if got := out.DispositionFlags(); got != disposition {
+		t.Fatalf("disposition: got %#x, want %#x", got, disposition)
+	}
+
+	// The output owns a copy: editing it must leave the source alone.
+	if err := out.Metadata().Set("language", "eng", 0); err != nil {
+		t.Fatal(err)
+	}
+	if e := tagged.Metadata().Get("language", nil, 0); e == nil || e.Value() != "fra" {
+		t.Fatalf("source language changed with the output's: %v", e)
+	}
+
+	plain, err := dst.AddStream(bare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if md := plain.Metadata(); md != nil && md.Get("", nil, astiav.NewDictionaryFlags(astiav.DictionaryFlagIgnoreSuffix)) != nil {
+		t.Fatal("a stream without metadata gained some")
+	}
+	if got := plain.DispositionFlags(); got != 0 {
+		t.Fatalf("disposition: got %#x, want none", got)
+	}
+}
+
 func describe(tags []FLVTag) []string {
 	var out []string
 	for _, tag := range tags {
